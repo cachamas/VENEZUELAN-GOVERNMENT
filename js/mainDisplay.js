@@ -112,8 +112,8 @@ const LOOP_TEXTS = [
 function activeLoopTexts() {
   const lang = (typeof window !== "undefined" && window.__PORTFOLIO_LANG__) || "es";
   return lang === "en"
-    ? [LOOP_TEXTS[1], LOOP_TEXTS[0], LOOP_TEXTS[2], LOOP_TEXTS[3]]
-    : LOOP_TEXTS;
+    ? [LOOP_TEXTS[0], LOOP_TEXTS[0], LOOP_TEXTS[2], LOOP_TEXTS[3]] // English: show "THIS IS A PORTFOLIO" twice
+    : LOOP_TEXTS; // Spanish: keeps original order (includes both)
 }
 const LOOP_ON_MS = 700;
 const LOOP_OFF_MS = 300;
@@ -231,6 +231,12 @@ function createDisplay() {
     drawTextScaled(label, x, cfg.y, 1);
   }
 
+  // No startup flash layer - user only wants centered loop texts
+  function drawStartupFlashLayer() {
+    // Intentionally empty - startup flash labels (MODA, CONTACTO, etc) not wanted
+    return;
+  }
+
   /* --- loop ticker layer (playlist only) ------------------------------- */
 
   const LOOP_PERIOD = (LOOP_ON_MS + LOOP_OFF_MS) * LOOP_BLINKS;
@@ -244,6 +250,29 @@ function createDisplay() {
       on: (t % LOOP_PERIOD) % (LOOP_ON_MS + LOOP_OFF_MS) < LOOP_ON_MS,
     };
   }
+
+  // --- button label flasher at hover positions -----------------------
+// Syncs with menuFlash (triggered when controls unlock at MAIN_BACK_AFTER_FRAME).
+// Loops through 6 buttons in order: top-left, mid-left, bottom-left, top-right, mid-right, bottom-right.
+// Each button slot lasts MENU_FLASH_BUTTON_MS and blinks on/off within that slot.
+// The label is shown on the ATM panel at the same position as the 3D hover label.
+const BUTTON_FLASH_SEQUENCE = ["CLOTHES", "ART", "CONTACT", "ABOUT", "MUSIC", "3D"];
+const BUTTON_FLASH_DURATION = 600; // ms per button slot (matches MENU_FLASH_BUTTON_MS)
+const BUTTON_FLASH_BLINK_MS = 150; // ms per blink phase
+
+function buttonFlashPhase() {
+  const active = typeof window !== "undefined" && window.__menuFlashActive;
+  const t = typeof window !== "undefined" && window.__menuFlashTime;
+  if (!active || t == null) return { idx: 0, on: false, name: BUTTON_FLASH_SEQUENCE[0] };
+
+  const totalDuration = BUTTON_FLASH_SEQUENCE.length * BUTTON_FLASH_DURATION;
+  const st = wrapMod(t, totalDuration);
+  const idx = Math.floor(st / BUTTON_FLASH_DURATION);
+  const local = st % BUTTON_FLASH_DURATION;
+  // Blink on/off within the slot
+  const on = Math.floor(local / BUTTON_FLASH_BLINK_MS) % 2 === 0;
+  return { idx, on, name: BUTTON_FLASH_SEQUENCE[idx] };
+}
 
   // flashing announcement stamped over the playlist; silent while a hover
   // clip is the source being shown or dissolved towards. A message is either
@@ -263,6 +292,21 @@ function createDisplay() {
     for (let i = 0; i < lines.length; i++) {
       drawTextScaled(lines[i], Math.floor((COLS - labelWidth(lines[i], 1)) / 2), y + i * (7 + LOOP_LINE_GAP), 1, 1);
     }
+  }
+
+  // Flash button labels at their calibrated hover positions (reuses HOVER_LAYOUT)
+  function drawButtonFlashLayer() {
+    if ((trans ? trans.to : curHover) !== null) return;
+    const bf = buttonFlashPhase();
+    if (!bf.on) return;
+    const cfg = HOVER_LAYOUT[bf.name];
+    if (!cfg) return;
+    const label = getHoverLabel(bf.name);
+    const shift = label !== bf.name && HOVER_SHIFT_ES[bf.name] ? HOVER_SHIFT_ES[bf.name] : 0;
+    const x = cfg.x - Math.round(cfg.x * shift);
+    const p = LABEL_PAD;
+    rect(x - p, cfg.y - p, labelWidth(label) + p * 2, 7 * TEXT_SCALE + p * 2, 0);
+    drawTextScaled(label, x, cfg.y, 1);
   }
 
   /* --- source scheduler ------------------------------------------------ */
@@ -402,6 +446,7 @@ function createDisplay() {
         trans = null;
         lastFrameKey = -1;
         drawHoverLayer();
+        drawStartupFlashLayer();
         drawLoopTextLayer();
         blit();
         return;
@@ -419,7 +464,9 @@ function createDisplay() {
         }
       }
       drawHoverLayer();
+      drawStartupFlashLayer();
       drawLoopTextLayer();
+      drawButtonFlashLayer();
       blit();
       return;
     }
@@ -436,7 +483,9 @@ function createDisplay() {
     lastFrameKey = key;
     drawTarget(curHover);
     drawHoverLayer();
+    drawStartupFlashLayer();
     drawLoopTextLayer();
+    drawButtonFlashLayer();
     blit();
   }
 

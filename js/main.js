@@ -318,6 +318,10 @@ const MENU_FLASH_SEC = 0.6;
 // with no lights the labels are pure emissive (baked); a hover needs a much
 // higher emissive to read as brightly as the old baseColor x light did
 const MENU_EMISSIVE = 2.0;
+// shine pulse: hovered buttons pulse between DARK and SUPER BRIGHT (square wave blink)
+const MENU_SHINE_SPEED = 3.0;      // cycles per second (blinks per second)
+const MENU_SHINE_MIN = 0.2;        // minimum emissive multiplier (dark)
+const MENU_SHINE_MAX = 4.0;        // maximum emissive multiplier (super bright)
 
 /* ------------------------------------------------------------------ */
 /*  DOM                                                                */
@@ -1891,32 +1895,120 @@ let lastHoverName = null;
 let forceHover = null; // test hook: overrides real hover for damp verification
 const _center = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
+// shine pulse timer for hovered buttons
+let menuShineTime = 0;
 
-// "controls unlocked" flash: the instant the zoom-out button appears on MAIN
-// the ATM labels blink 3 times quickly (each blink 150ms on / 150ms off) at
-// MENU_EMISSIVE (2x ~ "100% brighter") to show the buttons are live. The same
-// off/on rhythm as the dot-matrix UI arrows.
-const MENU_FLASH_BLINK_MS = 0.15; // 150ms lit, 150ms dark per blink
-const MENU_FLASH_BLINKS = 3;
-const menuFlash = { t: 0, active: false };
+// Sequential button guide flash: loops through 6 ATM buttons in order until user hovers.
+// Order: top-left, mid-left, bottom-left, top-right, mid-right, bottom-right
+// = CLOTHES, ART, CONTACT, ABOUT, MUSIC, 3D
+// Each button blinks dark/bright quickly to show it can be actioned, and the
+// matching label appears on the ATM screen at the same position (in tandem).
+const MENU_FLASH_BUTTON_MS = 600; // ms per button slot
+const MENU_FLASH_BLINK_MS = 150;  // ms per blink phase (on/off)
+const MENU_FLASH_SEQUENCE = ["CLOTHES", "ART", "CONTACT", "ABOUT", "MUSIC", "3D"];
+
+const menuFlash = {
+  t: 0,
+  active: false,
+  // current button name being flashed, or null
+  currentName: null,
+  // whether the current button should be lit (bright) in this blink phase
+  lit: false,
+};
 
 function triggerMenuFlash() {
   menuFlash.t = 0;
   menuFlash.active = true;
+  menuFlash.currentName = MENU_FLASH_SEQUENCE[0];
+  menuFlash.lit = true;
+  if (typeof window !== "undefined") {
+    window.__menuFlashTime = 0;
+    window.__menuFlashActive = true;
+  }
 }
 
-// advance the blink clock once per frame; returns whether the labels should be
-// lit right now. Deactivates after MENU_FLASH_BLINKS full on/off cycles.
-function menuFlashLit(dt) {
-  if (!menuFlash.active) return false;
-  menuFlash.t += dt;
-  const cycle = MENU_FLASH_BLINK_MS * 2;
-  const i = Math.floor(menuFlash.t / cycle);
-  if (i >= MENU_FLASH_BLINKS) {
-    menuFlash.active = false;
-    return false;
+function stopMenuFlash() {
+  menuFlash.active = false;
+  menuFlash.currentName = null;
+  menuFlash.lit = false;
+  if (typeof window !== "undefined") {
+    window.__menuFlashTime = 0;
+    window.__menuFlashActive = false;
   }
-  return (menuFlash.t % cycle) < MENU_FLASH_BLINK_MS;
+}
+
+// Advance the sequential flash. Returns true while active.
+function updateMenuFlash(dt) {
+  if (!menuFlash.active) return false;
+  menuFlash.t += dt * 1000; // ms
+
+  const total = MENU_FLASH_SEQUENCE.length * MENU_FLASH_BUTTON_MS;
+  const t = ((menuFlash.t % total) + total) % total;
+  const idx = Math.floor(t / MENU_FLASH_BUTTON_MS);
+  const local = t % MENU_FLASH_BUTTON_MS;
+  // Blink within the slot: on/off/on/off...
+  menuFlash.currentName = MENU_FLASH_SEQUENCE[idx];
+  menuFlash.lit = Math.floor(local / MENU_FLASH_BLINK_MS) % 2 === 0;
+
+  if (typeof window !== "undefined") {
+    window.__menuFlashTime = menuFlash.t;
+    window.__menuFlashActive = true;
+    window.__menuFlashName = menuFlash.currentName;
+    window.__menuFlashLit = menuFlash.lit;
+  }
+  return true;
+}
+
+// Sequential startup flash: buttons flash in order MODA→ARTE→CONTACTO→ACERCA→MUSICA→3D
+// looping until user hovers/touches one, then stops. Shows the label text on screen.
+const STARTUP_FLASH_DURATION = 0.5; // seconds per button
+// Desired sequence: CLOTHES(4), ART(1), CONTACT(3), ABOUT(2), MUSIC(5), 3D(0)
+const STARTUP_SEQUENCE = [4, 1, 3, 2, 5, 0];
+const startupFlash = {
+  active: false,
+  t: 0,
+  sequenceIndex: 0,
+  hasUserInteracted: false
+};
+
+function triggerStartupFlash() {
+  startupFlash.active = true;
+  startupFlash.t = 0;
+  startupFlash.sequenceIndex = 0;
+  startupFlash.hasUserInteracted = false;
+}
+
+// Disabled: startup flash labels (MODA, CONTACTO, etc) not wanted
+// Only centered loop texts and button highlight layer should show
+function updateStartupFlash(dt) {
+  // Startup flash disabled - user only wants centered loop texts
+  startupFlash.active = false;
+}
+
+function isStartupFlashing(menuIndex) {
+  if (!startupFlash.active) return false;
+  const currentMenuIdx = STARTUP_SEQUENCE[startupFlash.sequenceIndex];
+  return currentMenuIdx === menuIndex;
+}
+
+export function getStartupFlashLabel() {
+  if (!startupFlash.active) return null;
+  const currentMenuIdx = STARTUP_SEQUENCE[startupFlash.sequenceIndex];
+  const menuNames = ["3D", "ART", "ABOUT", "CONTACT", "CLOTHES", "MUSIC"];
+  const name = menuNames[currentMenuIdx];
+  if (!name) return null;
+  // Get Spanish label
+  const labelsES = { ABOUT: "ACERCA", CLOTHES: "MODA", ART: "ARTE", CONTACT: "CONTACTO", MUSIC: "MUSICA", "3D": "3D" };
+  return labelsES[name] || name;
+}
+
+// Make available globally for mainDisplay.js (circular import avoidance)
+if (typeof window !== "undefined") {
+  window.__getStartupFlashLabel = getStartupFlashLabel;
+}
+
+function markUserInteractedWithMenu() {
+  startupFlash.hasUserInteracted = true;
 }
 
 // each menu plane is only ~13mm; raycast against larger invisible hit areas so
@@ -1980,7 +2072,7 @@ function pickMenuAt(clientX, clientY) {
 // adds a way to fail (a slow second tap silently doing nothing).
 // Desktop is untouched — one click still acts immediately.
 const MENU_TOUCH_DRAG_PX = 12; // pointer travel that turns a tap into a swipe
-const menuTouch = { latch: null, down: false, sx: 0, sy: 0, moved: false };
+const menuTouch = { latch: null, down: false, sx: 0, sy: 0, moved: false, processedInPointerUp: false };
 
 // travel tracking, so a swipe that happens to end over a button neither
 // latches nor fires it
@@ -1988,6 +2080,7 @@ document.addEventListener("pointerdown", function (e) {
   if (!isTouchEvent(e)) return;
   menuTouch.down = true;
   menuTouch.moved = false;
+  menuTouch.processedInPointerUp = false;
   menuTouch.sx = e.clientX;
   menuTouch.sy = e.clientY;
 }, { passive: true, capture: true });
@@ -2002,6 +2095,39 @@ document.addEventListener("pointermove", function (e) {
 document.addEventListener("pointerup", function (e) {
   if (!isTouchEvent(e)) return;
   menuTouch.down = false;
+  
+  // Handle tap-to-hover / double-tap-to-press for touch events on iOS 15+
+  // where click event may not fire reliably on canvas with touch-action: none
+  if (!menuTouch.moved && menuHits.length > 0 && mainControlsActive() && !isAboutBrowserOpen() && !isContactCardOpen()) {
+    const target = pickMenuAt(e.clientX, e.clientY);
+    if (target) {
+      if (menuTouch.latch !== target.name) {
+        menuTouch.latch = target.name;
+        lastHoverName = target.name;
+        setOverlayHover(target.name);
+        console.log("[menu] touch armed (pointerup):", target.name, "(tap again to press)");
+      } else {
+        menuTouch.latch = null;
+        target.userData.flash = MENU_FLASH_SEC;
+        if (target.name === "ABOUT") {
+          setOverlayHover(null);
+          lastHoverName = null;
+          openAboutBrowser();
+        } else if (target.name === "CONTACT") {
+          setOverlayHover(null);
+          lastHoverName = null;
+          openContactCard(camera);
+        } else {
+          const sceneName = MENU_TO_SCENE[target.name];
+          if (sceneName) goToScene(sceneName);
+        }
+      }
+      // Mark as processed to avoid double-handling in click event
+      menuTouch.processedInPointerUp = true;
+      // Stop startup flash on any touch interaction
+      markUserInteractedWithMenu();
+    }
+  }
 }, { passive: true, capture: true });
 
 document.addEventListener("pointercancel", function () {
@@ -2017,6 +2143,9 @@ function setupMenus(gltf) {
     m.transparent = true;
     m.depthWrite = false;
     m.opacity = 0;
+    // Menu labels are baked emissive (MeshStandardMaterial with emissiveMap).
+    // Ensure emissive color is white so emissiveIntensity multiplier works.
+    if (m.emissive !== undefined) m.emissive.setRGB(1, 1, 1);
     m.emissiveIntensity = 0;
     o.userData.hover = false;
     o.userData.flash = 0;
@@ -2047,6 +2176,9 @@ function updateMenus(dt) {
   // dead while the calling card is up — it owns the pointer
   if (isContactCardOpen()) return;
 
+  // Update startup flash sequence
+  updateStartupFlash(dt);
+
   pointer.set(mouseX, -mouseY);
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObjects(menuHits, false);
@@ -2069,23 +2201,47 @@ function updateMenus(dt) {
     lastHoverName = hoverName;
     setOverlayHover(hoverName);
     console.log("[menu] hover:", hoverName ? hoverName : "none");
+    // Stop the guide flash once user actually hovers a button
+    if (hoverName && menuFlash.active) stopMenuFlash();
   }
 
-  const blinkOn = menuFlashLit(dt);
-  menuMeshes.forEach(function (o) {
+  // Advance guide flash (loops until hovered)
+  updateMenuFlash(dt);
+
+  // advance shine timer for pulsing hovered buttons
+  menuShineTime += dt;
+
+  menuMeshes.forEach(function (o, index) {
     o.userData.hover = o === hovered;
     if (o.userData.flash > 0) o.userData.flash -= dt;
-    const flashOn = (menuFlash.active && blinkOn) || o.userData.flash > 0;
+    
+    // Guide flash: only the currently selected button in the sequence blinks
+    const isGuideFlash = menuFlash.active && menuFlash.currentName === o.name && menuFlash.lit;
+    const flashOn = isGuideFlash || o.userData.flash > 0;
     const alphaTarget = flashOn ? MENU_FLASH : o.userData.hover ? MENU_HOVER : 0;
     // the labels are baked emissive-only now, so the hover glow needs to push
     // well past 1.0 to read as brightly as the old baseColor x light did
-    const emissiveTarget = (flashOn || o.userData.hover) ? MENU_EMISSIVE : 0;
     const mat = o.material;
     // fast rise/fill during the unlocked blink so the flashes are crisp,
     // fast rise on hover, slow decay so the glow lingers for everything else
     const k = (o.userData.hover || menuFlash.active) ? 0.5 : 0.08;
     mat.opacity += (alphaTarget - mat.opacity) * k;
-    mat.emissiveIntensity += (emissiveTarget - mat.emissiveIntensity) * k;
+    
+    // emissive with shine pulse for hovered buttons - SQUARE WAVE BLINK (dark <-> SUPER BRIGHT)
+    if (o.userData.hover) {
+      // Square wave using modulo - instant flip between min and max
+      const cycle = 1.0 / MENU_SHINE_SPEED; // seconds per full cycle
+      const phase = (menuShineTime % cycle) / cycle; // 0..1
+      const emissiveTarget = phase < 0.5 ? MENU_SHINE_MIN : MENU_SHINE_MAX;
+      // Direct assignment for instant square wave (no lerp)
+      mat.emissiveIntensity = emissiveTarget;
+    } else if (flashOn) {
+      // Guide flash: bright when lit
+      mat.emissiveIntensity = MENU_EMISSIVE;
+    } else {
+      const emissiveTarget = 0;
+      mat.emissiveIntensity += (emissiveTarget - mat.emissiveIntensity) * k;
+    }
   });
 }
 
@@ -2208,6 +2364,11 @@ document.addEventListener("click", function (e) {
       if (isTouchEvent(e)) menuTouch.latch = null;
       return;
     }
+    // Skip touch processing if already handled in pointerup (iOS 15+ fix)
+    if (isTouchEvent(e) && menuTouch.processedInPointerUp) {
+      menuTouch.processedInPointerUp = false;
+      return;
+    }
     // TOUCH: first tap only latches the button (it lights up and stays lit,
     // standing in for the hover a finger can't do); the next tap on this same
     // button is the one that acts. A swipe over a button does neither.
@@ -2218,9 +2379,11 @@ document.addEventListener("click", function (e) {
         lastHoverName = target.name;
         setOverlayHover(target.name);
         console.log("[menu] touch armed:", target.name, "(tap again to press)");
+        markUserInteractedWithMenu(); // Stop startup flash on first touch interaction
         return;
       }
       menuTouch.latch = null; // consuming the latch keeps a third tap a first tap
+      markUserInteractedWithMenu(); // Stop startup flash on activation too
     }
     target.userData.flash = MENU_FLASH_SEC;
     // ABOUT doesn't lead to a room — it opens the spoof wikipedia page in a
@@ -6102,8 +6265,7 @@ function updateMainBackVisible() {
     if (active.camT * CAM_FPS >= MAIN_BACK_AFTER_FRAME) {
       if (!mainBackShown) {
         mainBackShown = true;
-        // the controls just unlocked: triple-flash the ATM buttons so they
-        // read as interactive
+        // the controls just unlocked: trigger menu flash so buttons blink 3x
         triggerMenuFlash();
         backEl.style.display = "";
         backEl.classList.remove("dotarrow-flash");
